@@ -130,6 +130,100 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
         return json_bytes(gate.board()) + (None, None, None)
 
     from services import API_MAP
+    # 强度评定通过写口：通过态与算式摘要指针原子同写
+    if path.startswith("/api/grades/") and path.endswith("/approve") and method == "POST":
+        try:
+            u = require_write(req)
+        except PermissionError as e:
+            return json_bytes({"error": str(e)}, 403) + (None, None, None)
+        parts = path.strip("/").split("/")
+        try:
+            item_id = int(parts[2])
+        except Exception:
+            return json_bytes({"error": "bad id"}, 400) + (None, None, None)
+        from services import grades_svc
+        summary = (body or {}).get("calc_summary")
+        if summary is None:
+            summary = (body or {}).get("summary")
+        try:
+            item = grades_svc.approve(item_id, summary, u["username"])
+        except ValueError as e:
+            return json_bytes({"error": str(e)}, 400) + (None, None, None)
+        return json_bytes({"item": item}) + (None, None, None)
+    # 算式摘要附页（只读、不可变快照）
+    if path.startswith("/api/grades/summaries") and method == "GET":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        from services import grades_svc
+        from db import connect as _connect
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM calc_summary ORDER BY id DESC LIMIT 200"
+            ).fetchall()
+        return json_bytes({"items": [dict(r) for r in rows]}) + (None, None, None)
+    # 龄期台账：待办（假绿挂红）与摘要联查
+    if path == "/api/ages/pending" and method == "GET":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        from services import ages_svc
+        return json_bytes({"items": ages_svc.pending_todos()}) + (None, None, None)
+    if path == "/api/ages/with-summary" and method == "GET":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        from services import ages_svc
+        return json_bytes({"items": ages_svc.list_with_summary()}) + (None, None, None)
+    # 龄期台账正式入账（只读钉死摘要集合，假绿拒绝）
+    if path.startswith("/api/ages/") and path.endswith("/book") and method == "POST":
+        try:
+            u = require_write(req)
+        except PermissionError as e:
+            return json_bytes({"error": str(e)}, 403) + (None, None, None)
+        parts = path.strip("/").split("/")
+        try:
+            item_id = int(parts[2])
+        except Exception:
+            return json_bytes({"error": "bad id"}, 400) + (None, None, None)
+        from services import ages_svc
+        try:
+            item = ages_svc.book(item_id, u["username"])
+        except ValueError as e:
+            return json_bytes({"error": str(e)}, 400) + (None, None, None)
+        return json_bytes({"item": item}) + (None, None, None)
+    # 报告可签链 + 签发
+    if path.startswith("/api/reports/") and path.endswith("/signable") and method == "GET":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        parts = path.strip("/").split("/")
+        try:
+            item_id = int(parts[2])
+        except Exception:
+            return json_bytes({"error": "bad id"}, 400) + (None, None, None)
+        from services import reports_svc
+        return json_bytes(reports_svc.signable_chain(item_id)) + (None, None, None)
+    if path.startswith("/api/reports/") and path.endswith("/issue") and method == "POST":
+        try:
+            u = require_write(req)
+        except PermissionError as e:
+            return json_bytes({"error": str(e)}, 403) + (None, None, None)
+        parts = path.strip("/").split("/")
+        try:
+            item_id = int(parts[2])
+        except Exception:
+            return json_bytes({"error": "bad id"}, 400) + (None, None, None)
+        from services import reports_svc
+        try:
+            item = reports_svc.issue(item_id, u["username"])
+        except ValueError as e:
+            return json_bytes({"error": str(e)}, 400) + (None, None, None)
+        return json_bytes({"item": item}) + (None, None, None)
     for slug, modname in API_MAP.items():
         base = f"/api/{slug}"
         if path == base and method == "GET":

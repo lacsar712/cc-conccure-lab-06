@@ -2,12 +2,48 @@
 (function () {
   const api = "/api/ages";
   const title = "龄期台账";
+  const PASS = "已完成";
+
+  function renderLedger(rows) {
+    const el = document.getElementById("data-table");
+    if (!rows.length) { el.innerHTML = '<p class="muted">暂无数据</p>'; return; }
+    const keys = ["id", "age_no", "grade_no", "days", "grade_status", "calc_summary_id", "calc_formula", "status"];
+    el.innerHTML = "<table><thead><tr>" + keys.map(k => `<th>${k}</th>`).join("") + "</tr></thead><tbody>" +
+      rows.map(r => "<tr>" + keys.map(k => {
+        if (k === "calc_summary_id") return `<td>${r.calc_summary_id ?? '<span class="chip bad">空</span>'}</td>`;
+        if (k === "grade_status") {
+          if (r.grade_status === PASS && r.calc_summary_id) return `<td><span class="badge pass">${r.grade_status}</span></td>`;
+          if (r.grade_status === PASS) return '<td><span class="badge fake">通过·假绿</span></td>';
+          return `<td>${r.grade_status ?? ""}</td>`;
+        }
+        return `<td>${r[k] ?? ""}</td>`;
+      }).join("") + "</tr>").join("") + "</tbody></table>";
+  }
+
+  async function renderTodos() {
+    const box = document.getElementById("todo-box");
+    const todos = await CU.get(api + "/pending");
+    const items = todos.items || [];
+    if (!items.length) {
+      box.innerHTML = '<span class="chip ok">无待办：龄期均已读到钉死摘要，可入账</span>';
+      return;
+    }
+    box.innerHTML = `<p class="muted">共 ${items.length} 条</p><ul>` +
+      items.map(t => {
+        const fake = t.grade_status === PASS && !t.calc_summary_id;
+        const tag = fake ? '<span class="chip bad">假绿</span>' : '<span class="chip warn">待办</span>';
+        return `<li>${tag} ${t.age_no} · ${t.grade_no} · <span class="muted">${t.reason}</span></li>`;
+      }).join("") + "</ul>";
+  }
+
   async function refresh() {
-    const rows = await CU.get(api);
-    CU.renderTable(document.getElementById("data-table"), rows.items || [], ["id", "status", "note"]);
+    const joined = await CU.get(api + "/with-summary");
+    renderLedger(joined.items || []);
     const sum = await CU.get(api + "/summary");
     document.getElementById("summary-box").textContent = JSON.stringify(sum, null, 2);
+    await renderTodos();
   }
+
   function bind() {
     CU.wireChrome();
     document.getElementById("btn-refresh").onclick = () => refresh().catch((e) => CU.flash(e, true));

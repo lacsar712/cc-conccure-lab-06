@@ -70,11 +70,43 @@ CREATE TABLE IF NOT EXISTS strength_grade(
   break_no TEXT NOT NULL,
   mpa REAL NOT NULL,
   status TEXT NOT NULL,
+  calc_summary_id INTEGER,
   note TEXT,
   actor TEXT,
   created_at TEXT,
   updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS calc_summary(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  grade_id INTEGER NOT NULL,
+  grade_no TEXT NOT NULL,
+  break_no TEXT NOT NULL,
+  formula TEXT NOT NULL,
+  inputs_json TEXT NOT NULL,
+  result_json TEXT NOT NULL,
+  basis TEXT,
+  snapshot_json TEXT NOT NULL,
+  actor TEXT,
+  created_at TEXT NOT NULL
+);
+-- 摘要快照一经物化即不可变：禁改禁删，活算式降只读归档
+CREATE TRIGGER IF NOT EXISTS trg_calc_summary_immutable_up
+BEFORE UPDATE ON calc_summary
+BEGIN
+  SELECT RAISE(ABORT, '算式摘要快照不可改写');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_calc_summary_immutable_del
+BEFORE DELETE ON calc_summary
+BEGIN
+  SELECT RAISE(ABORT, '算式摘要快照不可删除');
+END;
+-- 同一破型只允许一路钉摘要的通过（争用双通过在库层兜底）
+CREATE UNIQUE INDEX IF NOT EXISTS ux_grade_pass_break
+ON strength_grade(break_no)
+WHERE status = '已完成';
+-- 每行评定至多物化一份摘要
+CREATE UNIQUE INDEX IF NOT EXISTS ux_summary_grade
+ON calc_summary(grade_id);
 CREATE TABLE IF NOT EXISTS age_ledger(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   age_no TEXT NOT NULL,
@@ -116,14 +148,25 @@ def now_iso() -> str:
 
 def connect() -> sqlite3.Connection:
     DATA.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=10.0)
     conn.row_factory = sqlite3.Row
+    # 并发热点：WAL 允许读写并发，写冲突时等待而非立即报锁
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=10000")
+    conn.execute("PRAGMA synchronous=NORMAL")
     return conn
+
+
+def _column_names(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
 
 
 def ensure_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        # 旧库迁移：strength_grade 缺摘要指针列时补齐（不覆盖既有数据）
+        if "calc_summary_id" not in _column_names(conn, "strength_grade"):
+            conn.execute("ALTER TABLE strength_grade ADD COLUMN calc_summary_id INTEGER")
         conn.commit()
 
 

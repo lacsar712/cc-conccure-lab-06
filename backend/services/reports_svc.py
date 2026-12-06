@@ -5,12 +5,79 @@ from __future__ import annotations
 from typing import Any
 
 from db import audit, connect, now_iso
+from services.grades_svc import PASS_STATUS
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute("SELECT * FROM report_issue ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
     return [dict(r) for r in rows]
+
+
+def signable_chain(item_id: int) -> dict[str, Any]:
+    """报告签发可签链：报告 → 龄期台账 → 强度评定 → 钉死算式摘要。
+
+    只认真正钉住摘要的通过；无摘要通过是假绿，链不可签。
+    """
+    blockers: list[str] = []
+    with connect() as conn:
+        rep = conn.execute("SELECT * FROM report_issue WHERE id=?", (item_id,)).fetchone()
+        if rep is None:
+            return {"signable": False, "blockers": ["报告不存在"]}
+        rep = dict(rep)
+        age = conn.execute(
+            "SELECT * FROM age_ledger WHERE age_no=?", (rep["age_no"],)
+        ).fetchone()
+        if age is None:
+            blockers.append(f"龄期台账缺号 {rep['age_no']}，可签链断裂")
+            age = None
+        grade = None
+        summary = None
+        if age is not None:
+            age = dict(age)
+            grade = conn.execute(
+                "SELECT * FROM strength_grade WHERE grade_no=?", (age["grade_no"],)
+            ).fetchone()
+            if grade is None:
+                blockers.append(f"强度评定缺号 {age['grade_no']}，算式摘要无源")
+            else:
+                grade = dict(grade)
+                if grade.get("status") != PASS_STATUS:
+                    blockers.append(
+                        f"强度评定 {grade['grade_no']} 未通过（{grade.get('status')}）"
+                    )
+                if not grade.get("calc_summary_id"):
+                    blockers.append(
+                        f"强度评定 {grade['grade_no']} 通过但算式摘要指针为空：假绿，禁止签发"
+                    )
+                else:
+                    summary = conn.execute(
+                        "SELECT * FROM calc_summary WHERE id=?",
+                        (grade["calc_summary_id"],),
+                    ).fetchone()
+                    if summary is None:
+                        blockers.append(
+                            f"摘要指针 {grade['calc_summary_id']} 指向的算式快照不存在"
+                        )
+    chain = {
+        "signable": not blockers,
+        "blockers": blockers,
+        "report_no": rep["report_no"],
+        "age_no": rep["age_no"],
+        "grade_no": grade["grade_no"] if grade else None,
+        "break_no": grade["break_no"] if grade else None,
+        "calc_summary_id": grade.get("calc_summary_id") if grade else None,
+        "formula": dict(summary)["formula"] if summary is not None else None,
+    }
+    return chain
+
+
+def issue(item_id: int, actor: str) -> dict[str, Any]:
+    """签发：不在可签链上（含无摘要假绿）一律拒。"""
+    chain = signable_chain(item_id)
+    if not chain["signable"]:
+        raise ValueError("签发拒绝：" + "；".join(chain["blockers"]))
+    return update_status(item_id, "已签发", actor)
 
 
 def get_item(item_id: int) -> dict[str, Any] | None:
@@ -61,6 +128,10 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     old = get_item(item_id)
     if not old:
         raise ValueError("记录不存在")
+    if status == "已签发":
+        chain = signable_chain(item_id)
+        if not chain["signable"]:
+            raise ValueError("签发拒绝：" + "；".join(chain["blockers"]))
     with connect() as conn:
         conn.execute(
             "UPDATE report_issue SET status=?, updated_at=? WHERE id=?",
@@ -85,10 +156,25 @@ def search_keyword(kw: str) -> list[dict[str, Any]]:
 def summarize() -> dict[str, Any]:
     rows = list_items(500)
     by: dict[str, int] = {}
+    signable = 0
+    blocked = 0
     for r in rows:
         st = str(r.get("status") or "未知")
         by[st] = by.get(st, 0) + 1
-    return {"title": "报告签发", "total": len(rows), "by_status": by}
+        if st == "已签发":
+            continue
+        chain = signable_chain(r["id"])
+        if chain["signable"]:
+            signable += 1
+        else:
+            blocked += 1
+    return {
+        "title": "报告签发",
+        "total": len(rows),
+        "by_status": by,
+        "signable": signable,
+        "blocked": blocked,
+    }
 
 
 def page_bundle() -> dict[str, Any]:

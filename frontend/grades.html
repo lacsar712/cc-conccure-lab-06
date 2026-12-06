@@ -31,6 +31,23 @@
       </form>
     </section>
     <section class="card">
+      <h2>评定通过（通过态与算式摘要同写）</h2>
+      <p class="muted">指针空则通过不成立：通过必须同时钉住公式/输入/结果齐备的算式摘要。</p>
+      <form id="approve-form" class="grid-form" data-write-only>
+        <label>评定记录 id<input name="id" type="number" required /></label>
+        <label>算式公式 formula<input name="formula" type="text" placeholder="mpa = kn / 22.5" required /></label>
+        <label>输入 inputs(JSON)<input name="inputs" type="text" placeholder='{"kn":720}' required /></label>
+        <label>结果 result(JSON)<input name="result" type="text" placeholder='{"mpa":32}' required /></label>
+        <label>依据 basis<input name="basis" type="text" placeholder="GB/T 50081" /></label>
+        <button type="submit" data-write-only>通过并钉摘要</button>
+      </form>
+      <div id="reject-box" class="muted" style="margin-top:8px"></div>
+    </section>
+    <section class="card">
+      <h2>算式摘要附页（不可变快照 · 只读）</h2>
+      <div id="summary-table"></div>
+    </section>
+    <section class="card">
       <h2>工序汇总</h2>
       <pre id="summary-box" class="mono"></pre>
     </section>

@@ -20,6 +20,15 @@ th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left}
 .chip{display:inline-block;padding:2px 8px;border-radius:999px;border:1px solid var(--line);font-size:12px}
 .chip.ok{border-color:var(--accent);color:var(--accent)}
 .chip.warn{border-color:#d08a5a;color:#d08a5a}
+.chip.bad{border-color:#d0605a;color:#e07a72;background:#5a2a2a55}
+.chip.green{border-color:#6fbf7a;color:#7fd68c}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--line)}
+.badge.pass{border-color:#6fbf7a;color:#7fd68c}
+.badge.fake{border-color:#d0605a;color:#e07a72;background:#5a2a2a55}
+.badge.idle{border-color:var(--muted);color:var(--muted)}
+.row-actions{display:flex;gap:6px;flex-wrap:wrap}
+button.ghost{background:#00000033;color:var(--text);border:1px solid var(--line)}
+button:disabled{opacity:.45;cursor:not-allowed}
 .login-shell{min-height:100vh;display:grid!important;grid-template-columns:1fr!important;place-items:center}
 .login-card{width:min(420px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:28px;box-shadow:0 12px 40px rgba(0,0,0,.28)}
 .login-card h1{margin:0 0 8px;font-size:1.55rem}

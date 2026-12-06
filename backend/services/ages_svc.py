@@ -5,12 +5,77 @@ from __future__ import annotations
 from typing import Any
 
 from db import audit, connect, now_iso
+from services.grades_svc import PASS_STATUS
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute("SELECT * FROM age_ledger ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
     return [dict(r) for r in rows]
+
+
+def _joined_rows(limit: int = 500) -> list[dict[str, Any]]:
+    """龄期台账联读评定结果与钉死摘要指针（活算式不直接参与入账）。"""
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT a.*, g.status AS grade_status, g.calc_summary_id,
+                   g.break_no, s.formula AS calc_formula
+              FROM age_ledger a
+              LEFT JOIN strength_grade g ON g.grade_no = a.grade_no
+              LEFT JOIN calc_summary s ON s.id = g.calc_summary_id
+             ORDER BY a.id DESC LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def list_with_summary(limit: int = 500) -> list[dict[str, Any]]:
+    return _joined_rows(limit)
+
+
+def pending_todos() -> list[dict[str, Any]]:
+    """台账待办：只认钉死摘要的通过；无摘要通过一律按假绿挂红。"""
+    todos: list[dict[str, Any]] = []
+    for r in _joined_rows():
+        if r.get("grade_status") == PASS_STATUS and r.get("calc_summary_id"):
+            continue  # 可入账，不进待办
+        if r.get("grade_status") == PASS_STATUS and not r.get("calc_summary_id"):
+            reason = "评定已通过但算式摘要指针为空：假绿，禁止入账"
+        elif r.get("grade_status") is None:
+            reason = "缺少对应强度评定记录，无算式摘要可读"
+        else:
+            reason = f"评定未通过（当前 {r.get('grade_status')}），算式摘要未钉死"
+        todos.append({
+            "age_id": r["id"],
+            "age_no": r["age_no"],
+            "grade_no": r["grade_no"],
+            "grade_status": r.get("grade_status"),
+            "calc_summary_id": r.get("calc_summary_id"),
+            "reason": reason,
+        })
+    return todos
+
+
+def book(item_id: int, actor: str) -> dict[str, Any]:
+    """正式入账：必须读到钉死摘要集合，假绿（无摘要通过）拒绝。"""
+    old = get_item(item_id)
+    if not old:
+        raise ValueError("记录不存在")
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT g.status AS grade_status, g.calc_summary_id
+              FROM age_ledger a
+              LEFT JOIN strength_grade g ON g.grade_no = a.grade_no
+             WHERE a.id=?
+            """,
+            (item_id,),
+        ).fetchone()
+    if row is None or row["grade_status"] != PASS_STATUS or not row["calc_summary_id"]:
+        raise ValueError("入账拒绝：对应评定未钉死算式摘要（无摘要通过为假绿），台账不得入账")
+    return update_status(item_id, "已完成", actor)
 
 
 def get_item(item_id: int) -> dict[str, Any] | None:
@@ -88,7 +153,15 @@ def summarize() -> dict[str, Any]:
     for r in rows:
         st = str(r.get("status") or "未知")
         by[st] = by.get(st, 0) + 1
-    return {"title": "龄期台账", "total": len(rows), "by_status": by}
+    todos = pending_todos()
+    blocked = [t for t in todos if "摘要" in t["reason"] or "评定" in t["reason"]]
+    return {
+        "title": "龄期台账",
+        "total": len(rows),
+        "by_status": by,
+        "pending_todos": len(todos),
+        "blocked_by_missing_summary": len(blocked),
+    }
 
 
 def page_bundle() -> dict[str, Any]:
